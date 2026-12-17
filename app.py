@@ -1,0 +1,170 @@
+import streamlit as st
+import pandas as pd
+import joblib
+from pathlib import Path
+
+st.set_page_config(
+    page_title="SolarCast AI | Solar Energy Prediction",
+    page_icon="☀️",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+BASE_DIR = Path(__file__).resolve().parent
+MODEL_CANDIDATES = [
+    BASE_DIR / "models" / "solar_model.pkl",
+    BASE_DIR / "solar_model.pkl",
+]
+
+FEATURES = ["HOUR", "DAY_OF_WEEK", "LAG_1", "LAG_4"]
+
+st.markdown("""
+<style>
+.stApp { background: #f4f7fb; }
+[data-testid="stSidebar"] { background: #10243a; }
+[data-testid="stSidebar"] * { color: white !important; }
+.block-container { padding-top: 2rem; max-width: 1250px; }
+.hero {
+  padding: 26px 30px; border-radius: 18px;
+  background: linear-gradient(115deg,#102f4b,#087f70);
+  color: white; margin-bottom: 22px;
+}
+.hero h1 { color: white; margin: 0; font-size: 2.25rem; }
+.hero p { color: #d9f1ed; margin: 8px 0 0 0; }
+div.stButton > button {
+  background: #087f70; color: white; border: 0; border-radius: 10px;
+  min-height: 3rem; font-weight: 700; width: 100%;
+}
+div.stButton > button:hover { background: #06695e; color: white; }
+.result {
+  background: linear-gradient(115deg,#103b5c,#147d72);
+  color: white; padding: 25px; border-radius: 16px;
+}
+.result small { color: #d9f1ed; font-size: .95rem; }
+.result strong { display: block; font-size: 2.7rem; margin-top: 6px; }
+</style>
+""", unsafe_allow_html=True)
+
+@st.cache_resource
+def load_model():
+    for model_path in MODEL_CANDIDATES:
+        if model_path.exists():
+            return joblib.load(model_path), model_path
+    return None, None
+
+try:
+    model, model_path = load_model()
+    load_error = None
+except Exception as exc:
+    model, model_path, load_error = None, None, str(exc)
+
+with st.sidebar:
+    st.markdown("## ☀️ SolarCast AI")
+    st.caption("Solar Energy Generation Prediction")
+    page = st.radio("MENU", ["Dashboard", "About the Model"])
+    st.divider()
+    st.markdown("**Prediction engine**")
+    st.markdown("Random Forest Regressor")
+    if model is not None:
+        st.success("Model loaded")
+    else:
+        st.error("Model not loaded")
+
+st.markdown("""
+<div class="hero">
+  <h1>Solar Energy Generation Prediction</h1>
+  <p>Estimate solar plant AC power using your trained Random Forest model.</p>
+</div>
+""", unsafe_allow_html=True)
+
+if load_error:
+    st.error("The model file could not be loaded. The saved model may require a different scikit-learn version.")
+    st.code(load_error)
+
+if page == "Dashboard":
+    st.subheader("Prediction Dashboard")
+    a, b, c = st.columns(3)
+    a.metric("Algorithm", "Random Forest")
+    b.metric("Input Features", "4")
+    c.metric("Prediction Target", "AC Power (kW)")
+
+    st.markdown("### Enter prediction details")
+    st.caption("Enter values using the same units and weekday convention as the model training data.")
+
+    with st.form("solar_prediction"):
+        col1, col2 = st.columns(2)
+        with col1:
+            hour = st.number_input("Hour of Day", min_value=0, max_value=23, value=12, step=1)
+            day_of_week = st.selectbox(
+                "Day of Week",
+                options=list(range(7)),
+                index=0,
+                format_func=lambda x: ["Monday (0)", "Tuesday (1)", "Wednesday (2)",
+                                       "Thursday (3)", "Friday (4)", "Saturday (5)",
+                                       "Sunday (6)"][x],
+            )
+        with col2:
+            lag_1 = st.number_input(
+                "Previous AC Power — LAG 1 (kW)",
+                min_value=0.0, value=300.0, step=10.0, format="%.3f"
+            )
+            lag_4 = st.number_input(
+                "AC Power 4 Records Ago — LAG 4 (kW)",
+                min_value=0.0, value=250.0, step=10.0, format="%.3f"
+            )
+        submitted = st.form_submit_button("☀️ Predict Solar Generation")
+
+    if submitted:
+        if model is None:
+            st.error("Model not found. Put solar_model.pkl in the models folder or beside app.py.")
+        else:
+            try:
+                input_data = pd.DataFrame(
+                    [[hour, day_of_week, lag_1, lag_4]],
+                    columns=FEATURES
+                )
+                prediction = float(model.predict(input_data)[0])
+                st.markdown("### Prediction Result")
+                st.markdown(
+                    f'<div class="result"><small>PREDICTED AC POWER</small>'
+                    f'<strong>{prediction:,.3f} kW</strong>'
+                    f'<small>Calculated by your trained Random Forest model</small></div>',
+                    unsafe_allow_html=True
+                )
+                st.write("")
+                x, y = st.columns(2)
+                x.metric("Predicted AC Power", f"{prediction:,.3f} kW")
+                y.metric("Model", "Random Forest Regressor")
+                st.caption("This result is generated by the loaded model, not a demo value.")
+            except Exception as exc:
+                st.error("Prediction could not be generated. Check the model's feature names and saved environment.")
+                st.code(str(exc))
+
+else:
+    st.subheader("About SolarCast AI")
+    st.write(
+        "SolarCast AI predicts solar plant AC power with a Random Forest Regression model. "
+        "The training notebook creates the plant-level time series by grouping records by "
+        "DATE_TIME and summing AC_POWER and DC_POWER, then creates time and lag features."
+    )
+    st.markdown("**Features used by the model**")
+    st.dataframe(
+        pd.DataFrame({
+            "Feature": FEATURES,
+            "Meaning": [
+                "Hour extracted from DATE_TIME",
+                "Weekday extracted using pandas dayofweek (Monday = 0)",
+                "Previous record's AC_POWER",
+                "AC_POWER from four records earlier",
+            ],
+        }),
+        use_container_width=True,
+        hide_index=True,
+    )
+    st.info("The training notebook labels AC_POWER in kW. Keep the input lag values in the same unit and aggregation level used during training.")
+
+if model is None and not load_error:
+    st.warning(
+        "Model file not found. Expected either `models/solar_model.pkl` "
+        "or `solar_model.pkl` in the same folder as app.py."
+    )
